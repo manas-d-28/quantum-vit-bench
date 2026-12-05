@@ -51,3 +51,21 @@ Reported alongside, not used for the decision: overall and non-relational accura
 If it qualifies, every module is run on this task unchanged (lr search, then 5 seeds).
 If it does not, the outcome is recorded here and no further task is tried before
 discussing it.
+
+### Outcome (Sort-of-CLEVR screen, run 2026-12-05, read 2026-12-06)
+| Questions | Classic (3 seeds) | Uniform (3 seeds) | Gap | Every classic seed > every uniform seed? | Majority-answer baseline |
+|---|---|---|---|---|---|
+| **Relational (decides)** | 69.0 ± 0.5 | 68.7 ± 0.5 | **+0.3** | **no** (best uniform 69.3 > worst classic 68.5) | 44.3 |
+| Non-relational | 57.4 ± 0.2 | 57.3 ± 0.1 | +0.1 | no | 50.2 |
+| All | 63.2 ± 0.2 | 63.0 ± 0.3 | +0.2 | no | |
+
+Paired bootstrap over 3 seeds × 10,000 relational test questions: +0.30 points,
+95% CI [−0.31, +0.91], p ≈ 0.31; equivalent within ±3 points.
+
+**Sort-of-CLEVR does not qualify.** But the screen is not a clean test of attention
+either: both models are only 7 points above chance on the *non-relational* questions,
+so the backbone has not learned to find the object of a given colour. Their relational
+score (69 vs a 44 baseline) is reachable from whole-scene shape counts, which averaging
+can compute. As written above, no further task is tried before discussing this.
+Raw: `results/clevr_screen/results.csv` (per-example predictions are in the Kaggle
+notebook output "qvit-clevr-screen").

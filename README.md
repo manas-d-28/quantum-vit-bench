@@ -122,3 +122,21 @@ Notebooks clone this repo and run a script. Quantum circuits are simulated with 
 !git clone -q https://github.com/manas-d-28/quantum-vit-bench.git /kaggle/working/bench
 !cd /kaggle/working/bench && python -m qvb.train --model classic --seed 0 --out /kaggle/working/results
 ```
+
+### Phase 6: fast simulator, Unlu finding, Sort-of-CLEVR screen (2026-12-05)
+- **Unlu et al.'s circuits ignore their input.** The data loader is a Hadamard then Rx(x).
+  H|0> = |+> is an eigenstate of X, so Rx(x)|+> = e^(-ix/2)|+>: the data adds only a global
+  phase (and so does the first trainable Rx layer). Every query, key and value is the same
+  for every token (std over 64 random inputs: 6e-8, vs 0.28 for the Ry variant). This is in
+  the official code and in the paper's description. `unlu_ry` loads the data with Ry instead.
+- **Fast simulator** (`qvb/fastsim.py`): each circuit is traced once into a product-state
+  prefix + one shared unitary, and all heads of a layer run in two calls. Matches
+  TensorCircuit to ~1e-7 in values and gradients (`tools/test_circuits.py`). Per attention
+  layer 2.3-3.2x faster than TensorCircuit; a Sort-of-CLEVR smoke epoch for Unlu went from
+  25.8 s to 4.4 s (QSANN 2.7 s).
+- **Sort-of-CLEVR** (`qvb/clevr.py`): 32x32 scenes, 16 patches + a question token, 4 layers,
+  60k training questions. Screen (classic vs uniform, 3 seeds, 30 epochs): relational
+  69.0 ± 0.5 vs 68.7 ± 0.5 (+0.3, overlapping seeds) -> **does not qualify** under the
+  pre-registered rule. Both models are near chance on non-relational questions (57.4 / 57.3
+  vs a 50.2 baseline), so this backbone does not yet learn the task; see
+  `docs/task_selection_rule.md`.
