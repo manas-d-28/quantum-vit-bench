@@ -165,6 +165,49 @@ def check_fastsim(rng, rows=16):
     live = float(F.run("unlu_ry_query_key", x, w, 4).std())
     print(f"input dependence: std over 64 inputs  unlu {flat:.1e}   unlu_ry {live:.1e}")
     ok &= flat < 1e-5 and live > 1e-2
+    ok &= check_multihead()
+    return ok
+
+
+def check_multihead(E=16, H=4, B=8, T=17):
+    """fastsim.QuantumMultiHead (all heads at once) vs the per-head modules on the
+    TensorCircuit simulator, with the same angles: outputs and all gradients."""
+    import os
+    import torch
+    from qvb import attention as A
+    from qvb.fastsim import QuantumMultiHead
+    ok = True
+    for name in ("unlu", "unlu_ry", "qsann"):
+        os.environ["QVB_SIM"] = "tc"
+        ref = A.make_attention(name, E, H)()
+        os.environ["QVB_SIM"] = "torch"
+        fast = A.make_attention(name, E, H)()
+        assert isinstance(fast, QuantumMultiHead)
+        with torch.no_grad():
+            for h, head in enumerate(ref.heads):
+                fast.wq[h].copy_(head.q.w)
+                fast.wk[h].copy_(head.k.w)
+                fast.wv[h].copy_(head.v.w)
+        torch.manual_seed(1)
+        x = torch.randn(B, T, E)
+        res = []
+        for m in (ref, fast):
+            xi = x.clone().requires_grad_(True)
+            out = m(xi)
+            torch.manual_seed(2)
+            (out * torch.randn_like(out)).sum().backward()
+            if m is ref:
+                gw = torch.cat([torch.stack([hd.q.w.grad for hd in m.heads]).flatten(),
+                                torch.stack([hd.k.w.grad for hd in m.heads]).flatten(),
+                                torch.stack([hd.v.w.grad for hd in m.heads]).flatten()])
+            else:
+                gw = torch.cat([m.wq.grad.flatten(), m.wk.grad.flatten(), m.wv.grad.flatten()])
+            res.append((out.detach(), xi.grad, gw))
+        e = [float((a - b).abs().max()) for a, b in zip(*res)]
+        good = max(e) < 1e-4
+        ok &= good
+        print(f"multihead {name:8s}: |out| {e[0]:.1e}  |dL/dx| {e[1]:.1e}  |dL/dw| {e[2]:.1e}  "
+              f"{'ok' if good else 'MISMATCH'}")
     return ok
 
 

@@ -1,18 +1,26 @@
-"""Fast batched statevector simulation of the circuits in qvb/circuits.py, in plain
-PyTorch (complex64, autograd for the gradients). Same gate lists as the TensorCircuit
-reference in qvb/quantum.py; tools/test_circuits.py checks that the two agree.
+"""Fast simulation of the circuits in qvb/circuits.py in plain PyTorch (complex64,
+autograd gradients). Same gate lists as the TensorCircuit reference in
+qvb/quantum.py; tools/test_circuits.py checks values and gradients against it.
 
-Why it is faster: the trainable part of each circuit has the same angles for every
-row, so it is built once per batch as a 2^n x 2^n matrix; each row then only needs
-its data-loading gates (single-qubit, so a product state) and one small matrix
-multiply. See TorchCircuit.
+How it is fast. Every circuit we train has the same two-part shape:
+  1. a prefix of single-qubit gates only (data loading, then the first trainable
+     rotations): the state stays a product of n one-qubit states, so each qubit is a
+     2-vector and the gates of all qubits are applied at once;
+  2. a suffix that starts at the first CNOT and uses only trainable angles: it is the
+     same 2^n x 2^n unitary U for every token, so it is built once per call.
+The output state of a token is (product state) x U, one small matrix multiply.
+Each builder is traced once into such a "plan"; one call then evaluates G circuits of
+the same type at once (e.g. the query AND key circuits of all heads of a layer: G = 8),
+which removes most of the per-call overhead. A circuit that does not fit this shape
+raises an error when it is traced (none of ours do).
 """
+import math
+
 import torch
 import torch.nn as nn
 
 from . import circuits as C
 
-_H = torch.tensor([[1, 1], [1, -1]], dtype=torch.complex64) / 2 ** 0.5
 _PERM = {}
 
 
@@ -27,7 +35,7 @@ def _cnot_perm(n, a, b):
 
 
 def _rot(theta, kind):
-    """Rx or Ry matrix for a scalar angle (2, 2) or a batch of angles (B, 2, 2)."""
+    """Rx or Ry matrices for angles of any shape (...) -> (..., 2, 2) complex."""
     c, s = torch.cos(theta / 2), torch.sin(theta / 2)
     z = torch.zeros_like(c)
     if kind == "rx":       # [[c, -i s], [-i s, c]]
@@ -39,107 +47,128 @@ def _rot(theta, kind):
     return torch.complex(re, im)
 
 
-class _States:
-    """A batch of statevectors (B, 2^n) with single-qubit gates and CNOTs applied in place."""
-
-    def __init__(self, psi, n):
-        self.psi, self.n = psi, n
-
-    def view(self, q):                        # (B, left, 2, right) with qubit q in the middle
-        return self.psi.reshape(self.psi.shape[0], 2 ** q, 2, 2 ** (self.n - 1 - q))
-
-    def apply(self, U, q):
-        s = self.view(q)
-        out = (torch.einsum("bkj,bljr->blkr", U, s) if U.dim() == 3
-               else torch.einsum("kj,bljr->blkr", U, s))
-        self.psi = out.reshape(self.psi.shape[0], -1)
-
-    def cnot(self, a, b):
-        self.psi = self.psi[:, _cnot_perm(self.n, a, b).to(self.psi.device)]
+_H = torch.tensor([[1, 1], [1, -1]], dtype=torch.complex64) / 2 ** 0.5
 
 
-class TorchCircuit:
-    """Batched simulator with the subset of the tc.Circuit API that the builders use.
+# ----------------------------------------------------------------------------
+# Tracing: run a builder once with symbolic inputs to get its gate list.
+# ----------------------------------------------------------------------------
+class _Sym:
+    def __init__(self, kind, size):
+        self.kind, self.shape = kind, (size,)
 
-    It exploits the shape shared by the Unlu and QSANN circuits: data-dependent
-    single-qubit gates first, then gates whose angles are the same for every row.
-      1. product phase: while only single-qubit gates have been applied, each qubit
-         is a (B, 2) vector, so a gate costs a 2x2 multiply per row;
-      2. unitary phase: from the first CNOT on, gates with shared angles are
-         accumulated into ONE 2^n x 2^n matrix (computed once per batch, not per row);
-      3. the final state is the product state times that matrix: one (B, 2^n) x
-         (2^n, 2^n) multiply. If a row-dependent gate ever follows a CNOT (QSANN with
-         an entangling encoder), it falls back to plain batched statevectors.
-    """
+    def __getitem__(self, i):
+        return (self.kind, int(i))
 
-    def __init__(self, n, batch, device=None):
-        self.n, self.B, self.dev = n, batch, device
-        e0 = torch.tensor([1, 0], dtype=torch.complex64, device=device)
-        self.qubits = [e0.expand(1, 2) for _ in range(n)]     # product phase
-        self.acc = None                                       # unitary phase: _States of 2^n basis rows
-        self.state = None                                     # fallback / final: _States (B, 2^n)
 
-    # -- helpers ---------------------------------------------------------------
-    def _product_state(self):
-        psi = self.qubits[0]
-        for v in self.qubits[1:]:
-            psi = (psi.unsqueeze(-1) * v.unsqueeze(-2)).flatten(1)    # qubit 0 = most significant
-        return psi.expand(self.B, -1) if psi.shape[0] == 1 else psi
+class _Tracer:
+    def __init__(self, n):
+        self.n, self.gates = n, []
 
-    def _materialise(self):
-        """Switch to explicit (B, 2^n) states; returns them."""
-        if self.state is None:
-            psi = self._product_state()
-            if self.acc is not None:          # rows of acc.psi are U^T: psi_out = psi_in @ U^T
-                psi = psi @ self.acc.psi
-            self.state, self.qubits, self.acc = _States(psi, self.n), None, None
-        return self.state
-
-    def _gate(self, U, q):
-        if self.state is not None:
-            self.state.apply(U, q)
-        elif self.acc is None:                                # product phase
-            v = self.qubits[q]
-            self.qubits[q] = (torch.einsum("bkj,bj->bk", U, v.expand(U.shape[0], 2)) if U.dim() == 3
-                              else v @ U.T)
-        elif U.dim() == 2:                                    # unitary phase, shared angle
-            self.acc.apply(U, q)
-        else:                                                 # row-dependent gate after a CNOT
-            self._materialise().apply(U, q)
-
-    # -- tc.Circuit API ----------------------------------------------------------
     def H(self, i):
-        self._gate(_H.to(self.dev), i)
+        self.gates.append(("h", i, None))
 
     def rx(self, i, theta):
-        self._gate(_rot(theta, "rx"), i)
+        self.gates.append(("rx", i, theta))
 
     def ry(self, i, theta):
-        self._gate(_rot(theta, "ry"), i)
+        self.gates.append(("ry", i, theta))
 
     def cnot(self, a, b):
-        if self.state is not None:
-            self.state.cnot(a, b)
-            return
-        if self.acc is None:
-            self.acc = _States(torch.eye(2 ** self.n, dtype=torch.complex64, device=self.dev), self.n)
-        self.acc.cnot(a, b)
+        self.gates.append(("cnot", (a, b), None))
 
     def expectation_ps(self, x=(), y=(), z=()):
         (kind, q), = [(k, v[0]) for k, v in (("x", x), ("y", y), ("z", z)) if v]
-        s = self._materialise().view(q)
-        a0, a1 = s[:, :, 0, :], s[:, :, 1, :]
-        if kind == "z":
-            return (a0.abs() ** 2 - a1.abs() ** 2).sum(dim=(1, 2))
-        prod = (a0.conj() * a1).sum(dim=(1, 2))    # <X> = 2 Re(a0* a1), <Y> = 2 Im(a0* a1)
-        return 2 * (prod.real if kind == "x" else prod.imag)
+        return (kind, q)
+
+
+class Plan:
+    """A traced circuit: per-qubit prefix columns, shared-angle suffix, observables."""
+
+    def __init__(self, name, n, d):
+        self.name, self.n, self.d = name, n, d
+        self.n_params = C.N_PARAMS[name](n)
+        t = _Tracer(n)
+        self.obs = getattr(C, name)(t, _Sym("x", d), _Sym("w", self.n_params), n)
+        first_cnot = next((k for k, g in enumerate(t.gates) if g[0] == "cnot"), len(t.gates))
+        prefix, self.suffix = t.gates[:first_cnot], t.gates[first_cnot:]
+        if any(g[2] is not None and g[2][0] == "x" for g in self.suffix):
+            raise ValueError(f"{name}: data-dependent gate after an entangling gate")
+        per_q = [[g for g in prefix if g[1] == q] for q in range(n)]
+        if len({len(p) for p in per_q}) != 1:
+            raise ValueError(f"{name}: qubits have different numbers of prefix gates")
+        # column k = the k-th gate of every qubit; all qubits must use the same gate type
+        # and the same angle source (data x / weights w / none) in a column
+        self.columns = []
+        for k in range(len(per_q[0])):
+            col = [p[k] for p in per_q]
+            ops = {g[0] for g in col}
+            srcs = {None if g[2] is None else g[2][0] for g in col}
+            if len(ops) != 1 or len(srcs) != 1:
+                raise ValueError(f"{name}: prefix column {k} mixes gate types")
+            src = srcs.pop()
+            idx = None if src is None else torch.tensor([g[2][1] for g in col])
+            self.columns.append((ops.pop(), src, idx))
+
+    def __call__(self, x, w):
+        """x: (Gx, B, d) with Gx = 1 or G; w: (G, n_params) -> (G, B, n_obs) real."""
+        n, D = self.n, 2 ** self.n
+        G, dev = w.shape[0], w.device
+        # 1. prefix: one 2-vector per qubit, shape (G or 1, B or 1, n, 2)
+        v = torch.zeros(1, 1, n, 2, dtype=torch.complex64, device=dev)
+        v[..., 0] = 1
+        for op, src, idx in self.columns:
+            if src is None:
+                U = _H.to(dev)                                    # (2, 2)
+            elif src == "x":
+                U = _rot(x[..., idx.to(dev)], op)                 # (Gx, B, n, 2, 2)
+            else:
+                U = _rot(w[:, idx.to(dev)], op).unsqueeze(1)      # (G, 1, n, 2, 2)
+            v = (U @ v.unsqueeze(-1)).squeeze(-1)
+        psi = v[..., 0, :]
+        for q in range(1, n):                                     # Kronecker product, qubit 0 first
+            psi = (psi.unsqueeze(-1) * v[..., q, :].unsqueeze(-2)).flatten(-2)
+        # 2. suffix: rows of S are U^T, built once for all tokens; psi_out = psi_in @ U^T
+        if self.suffix:
+            S = torch.eye(D, dtype=torch.complex64, device=dev).expand(G, D, D)
+            for op, q, src in self.suffix:
+                if op == "cnot":
+                    S = S[..., _cnot_perm(n, *q).to(dev)]
+                    continue
+                s = S.reshape(G, D, 2 ** q, 2, 2 ** (n - 1 - q))
+                if src is None:
+                    S = torch.einsum("kj,gdljr->gdlkr", _H.to(dev), s).reshape(G, D, D)
+                else:
+                    U = _rot(w[:, src[1]], op)                    # (G, 2, 2)
+                    S = torch.einsum("gkj,gdljr->gdlkr", U, s).reshape(G, D, D)
+            psi = psi @ S                                         # (G, B, D)
+        if psi.shape[0] == 1 and G > 1:
+            psi = psi.expand(G, -1, -1)
+        # 3. observables
+        outs = []
+        for kind, q in self.obs:
+            s = psi.reshape(G, psi.shape[1], 2 ** q, 2, 2 ** (n - 1 - q))
+            a0, a1 = s[..., 0, :], s[..., 1, :]
+            if kind == "z":
+                outs.append((a0.abs() ** 2 - a1.abs() ** 2).sum(dim=(-2, -1)))
+            else:
+                prod = (a0.conj() * a1).sum(dim=(-2, -1))         # <X> = 2Re(a0* a1), <Y> = 2Im
+                outs.append(2 * (prod.real if kind == "x" else prod.imag))
+        return torch.stack(outs, dim=-1)
+
+
+_PLANS = {}
+
+
+def plan(name, n, d):
+    if (name, n, d) not in _PLANS:
+        _PLANS[(name, n, d)] = Plan(name, n, d)
+    return _PLANS[(name, n, d)]
 
 
 def run(name, x, w, n):
-    """Run circuit `name` on every row of x (B, d) with shared angles w; returns (B, outputs)."""
-    c = TorchCircuit(n, x.shape[0], x.device)
-    outs = getattr(C, name)(c, x.float().T, w, n)    # x.T[i] is feature i for the whole batch
-    return torch.stack(outs, dim=-1)
+    """One circuit on every row of x (B, d) with angles w (P,) -> (B, n_obs)."""
+    return plan(name, n, x.shape[-1])(x.float().unsqueeze(0), w.unsqueeze(0))[0]
 
 
 class FastQLayer(nn.Module):
@@ -152,3 +181,38 @@ class FastQLayer(nn.Module):
 
     def forward(self, x):
         return run(self.name, x, self.w, self.n)
+
+
+class QuantumMultiHead(nn.Module):
+    """All heads of one quantum attention layer (Unlu, Unlu-Ry or QSANN) in two circuit
+    calls: one for the 2H query/key circuits, one for the H value circuits.
+    Mathematically identical to attention._MultiHead with the per-head modules
+    (checked in tools/test_circuits.py); wq, wk, wv hold one row of angles per head.
+
+        score_ij = -(q_i - k_j)^2, divided by sqrt(d) if `scaled` (Unlu) and not (QSANN)
+    """
+
+    def __init__(self, qk_name, v_name, embed_dim, n_heads, n_qubits, scaled):
+        super().__init__()
+        self.H, self.d = n_heads, embed_dim // n_heads
+        self.qk, self.v_name, self.n, self.scaled = qk_name, v_name, n_qubits, scaled
+        p_qk, p_v = C.N_PARAMS[qk_name](n_qubits), C.N_PARAMS[v_name](n_qubits)
+        s_qk, s_v = C.init_std(qk_name, n_qubits), C.init_std(v_name, n_qubits)
+        self.wq = nn.Parameter(torch.randn(n_heads, p_qk) * s_qk)
+        self.wk = nn.Parameter(torch.randn(n_heads, p_qk) * s_qk)
+        self.wv = nn.Parameter(torch.randn(n_heads, p_v) * s_v)
+
+    def forward(self, x):                                       # (B, T, E)
+        b, t, _ = x.shape
+        xh = x.reshape(b * t, self.H, self.d).permute(1, 0, 2).float()     # (H, B*T, d)
+        qk = plan(self.qk, self.n, self.d)(xh.repeat(2, 1, 1), torch.cat([self.wq, self.wk]))
+        q, k = qk[: self.H, :, 0], qk[self.H:, :, 0]                     # (H, B*T)
+        v = plan(self.v_name, self.n, self.d)(xh, self.wv)                # (H, B*T, d)
+        q = q.reshape(self.H, b, t, 1)
+        k = k.reshape(self.H, b, t, 1)
+        v = v.reshape(self.H, b, t, self.d).to(x.dtype)
+        scores = -(q - k.transpose(-1, -2)) ** 2                          # (H, B, T, T)
+        if self.scaled:
+            scores = scores / math.sqrt(self.d)
+        out = torch.softmax(scores, dim=-1) @ v                           # (H, B, T, d)
+        return out.permute(1, 2, 0, 3).reshape(b, t, self.H * self.d)

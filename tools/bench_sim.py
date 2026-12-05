@@ -1,36 +1,34 @@
-"""Speed of the two circuit simulators on one training-sized batch: forward + backward
-of one attention head's q, k, v circuits for B tokens.
+"""Speed of one quantum attention LAYER (4 heads; q, k and v circuits), forward +
+backward, on a training-sized batch: the TensorCircuit per-head modules vs the fast
+all-heads module (qvb.fastsim.QuantumMultiHead).
 
-    python -m tools.bench_sim [rows]      (needs tensorcircuit-ng + jax for the tc column)
+    python -m tools.bench_sim [batch] [tokens]      (needs tensorcircuit-ng + jax)
 """
+import os
 import sys
 import time
 import torch
 
-from qvb import quantum as Q, fastsim as F
+from qvb import attention as A
 
 
-def bench(model, rows, reps=10):
-    torch.manual_seed(0)
-    if model == "unlu":
-        n, d, names = 4, 4, ["unlu_query_key", "unlu_query_key", "unlu_value"]
-    else:
-        n, d, names = 2, 4, ["qsann_query_key", "qsann_query_key", "qsann_value"]
-    x = torch.randn(rows, d, requires_grad=True)
+def bench(name, B, T, E=16, H=4, reps=10):
     times = {}
-    for sim in ("tc", "fast"):
-        layers = [(Q.QLayer if sim == "tc" else F.FastQLayer)(nm, n) for nm in names]
+    x = torch.randn(B, T, E, requires_grad=True)
+    for sim in ("tc", "torch"):
+        os.environ["QVB_SIM"] = sim
+        layer = A.make_attention(name, E, H)()
         for r in range(reps + 2):                      # 2 warm-up reps (JIT compile)
             if r == 2:
                 t0 = time.perf_counter()
-            sum(l(x).float().sum() for l in layers).backward()
+            layer(x).sum().backward()
         times[sim] = (time.perf_counter() - t0) / reps
-    print(f"{model:6s} rows={rows}: tc {times['tc']*1e3:7.1f} ms   fast {times['fast']*1e3:7.1f} ms   "
-          f"speed-up x{times['tc'] / times['fast']:.1f}")
+    print(f"{name:8s} batch={B} tokens={T}: tc {times['tc'] * 1e3:7.1f} ms   "
+          f"fast {times['torch'] * 1e3:7.1f} ms   speed-up x{times['tc'] / times['torch']:.1f}")
 
 
 if __name__ == "__main__":
-    rows = int(sys.argv[1]) if len(sys.argv) > 1 else 32 * 16
-    torch.set_num_threads(torch.get_num_threads())
-    for m in ("unlu", "qsann"):
-        bench(m, rows)
+    B = int(sys.argv[1]) if len(sys.argv) > 1 else 64
+    T = int(sys.argv[2]) if len(sys.argv) > 2 else 17
+    for m in ("unlu", "unlu_ry", "qsann"):
+        bench(m, B, T)

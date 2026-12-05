@@ -143,6 +143,21 @@ QUANTUM = {"unlu": {"circuits_per_token_per_head": 3, "qubits": lambda d: d},
            "qsann": {"circuits_per_token_per_head": 3, "qubits": lambda d: d // 2}}
 
 
+# quantum heads evaluated all at once by the fast simulator: (q/k circuit, v circuit,
+# qubits for a d-feature head, divide scores by sqrt(d)?)
+FAST = {"unlu": ("unlu_query_key", "unlu_value", lambda d: d, True),
+        "unlu_ry": ("unlu_ry_query_key", "unlu_ry_value", lambda d: d, True),
+        "qsann": ("qsann_query_key", "qsann_value", lambda d: d // 2, False)}
+
+
 def make_attention(name, embed_dim, n_heads):
+    """Factory for one layer's attention. Quantum models use qvb.fastsim.QuantumMultiHead
+    (all heads in two circuit calls) unless QVB_SIM=tc, which builds the per-head
+    modules on the TensorCircuit reference simulator."""
+    if name in FAST and os.environ.get("QVB_SIM", "torch") != "tc":
+        from .fastsim import QuantumMultiHead
+        qk, v, nq, scaled = FAST[name]
+        d = embed_dim // n_heads
+        return lambda: QuantumMultiHead(qk, v, embed_dim, n_heads, nq(d), scaled)
     head = HEADS[name]
     return lambda: _MultiHead(embed_dim, n_heads, head)
