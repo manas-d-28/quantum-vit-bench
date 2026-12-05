@@ -9,12 +9,26 @@ papers, where one d-qubit circuit handles one slice.
     unlu      Unlu et al. (2024): q, k, v produced by d-qubit circuits,
               same Gaussian-style score as `gaussian`
     uniform   control: fixed 1/T attention weights (mean of values), no Q or K
+    unlu_ry   Unlu's circuits with the data loaded by Ry instead of Rx (their H + Rx
+              loader leaves the state unchanged up to a phase; see qvb/circuits.py)
     qsann     Li et al. (2022): entangling encoder on d/2 qubits, q, k = <Z_1>,
               v = d Pauli expectations; unscaled Gaussian score
+
+Circuits are simulated by qvb/fastsim.py (PyTorch) unless QVB_SIM=tc, which uses the
+TensorCircuit reference in qvb/quantum.py.
 """
 import math
+import os
 import torch
 import torch.nn as nn
+
+
+def _qlayer(name, n_qubits):
+    if os.environ.get("QVB_SIM", "torch") == "tc":
+        from .quantum import QLayer
+    else:
+        from .fastsim import FastQLayer as QLayer
+    return QLayer(name, n_qubits)
 
 
 class _MultiHead(nn.Module):
@@ -63,13 +77,14 @@ class GaussianHead(nn.Module):
 
 
 class UnluHead(nn.Module):
+    prefix = "unlu"
+
     def __init__(self, d):
         super().__init__()
-        from .quantum import QLayer, unlu_query_key, unlu_value
         self.d = d
-        self.q = QLayer(unlu_query_key, d)
-        self.k = QLayer(unlu_query_key, d)
-        self.v = QLayer(unlu_value, d)
+        self.q = _qlayer(f"{self.prefix}_query_key", d)
+        self.k = _qlayer(f"{self.prefix}_query_key", d)
+        self.v = _qlayer(f"{self.prefix}_value", d)
 
     def forward(self, x):
         b, t, d = x.shape
@@ -79,6 +94,10 @@ class UnluHead(nn.Module):
         v = self.v(flat).reshape(b, t, d)
         scores = -(q - k.transpose(1, 2)) ** 2
         return _attend(scores, v.to(x.dtype), d)
+
+
+class UnluRyHead(UnluHead):
+    prefix = "unlu_ry"
 
 
 class UniformHead(nn.Module):
@@ -101,12 +120,11 @@ class QsannHead(nn.Module):
 
     def __init__(self, d):
         super().__init__()
-        from .quantum import QLayer, qsann_query_key, qsann_value
         assert d % 2 == 0, "QSANN head needs an even number of features (d = 2n)"
         self.d, n = d, d // 2
-        self.q = QLayer(qsann_query_key, n)
-        self.k = QLayer(qsann_query_key, n)
-        self.v = QLayer(qsann_value, n)
+        self.q = _qlayer("qsann_query_key", n)
+        self.k = _qlayer("qsann_query_key", n)
+        self.v = _qlayer("qsann_value", n)
 
     def forward(self, x):
         b, t, d = x.shape
@@ -117,10 +135,11 @@ class QsannHead(nn.Module):
         return torch.softmax(-(q - k.transpose(1, 2)) ** 2, dim=-1) @ v
 
 
-HEADS = {"classic": ClassicHead, "gaussian": GaussianHead, "unlu": UnluHead, "qsann": QsannHead,
-         "uniform": UniformHead}
+HEADS = {"classic": ClassicHead, "gaussian": GaussianHead, "unlu": UnluHead, "unlu_ry": UnluRyHead,
+         "qsann": QsannHead, "uniform": UniformHead}
 # per quantum model: circuits per token per head (q, k, v) and qubits for a d-feature head
 QUANTUM = {"unlu": {"circuits_per_token_per_head": 3, "qubits": lambda d: d},
+           "unlu_ry": {"circuits_per_token_per_head": 3, "qubits": lambda d: d},
            "qsann": {"circuits_per_token_per_head": 3, "qubits": lambda d: d // 2}}
 
 

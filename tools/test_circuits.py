@@ -3,8 +3,10 @@ simulation of the same gate list, on random inputs and parameters.
 
     python -m tools.test_circuits          (needs tensorcircuit-ng + jax)
 
-The circuit functions are run twice: once with a recording fake Circuit (to get
-the gate list, then simulated with NumPy below), and once for real in TensorCircuit.
+The circuit functions are run three ways: with a recording fake Circuit (the gate
+list is then simulated with NumPy below), in TensorCircuit (qvb/quantum.py), and in
+the fast PyTorch simulator used for training (qvb/fastsim.py). Values and gradients
+of the fast simulator are compared with TensorCircuit.
 """
 import numpy as np
 
@@ -73,6 +75,7 @@ def numpy_run(fn, x, w, n):
 def main():
     rng = np.random.default_rng(0)
     cases = [(Q.unlu_query_key, 4, 4), (Q.unlu_value, 4, 4), (Q.unlu_query_key, 2, 2),
+             (Q.unlu_ry_query_key, 4, 4), (Q.unlu_ry_value, 4, 4),
              (Q.qsann_query_key, 2, 4), (Q.qsann_value, 2, 4), (Q.qsann_value, 3, 6)]
     ok = True
     for fn, n, d in cases:
@@ -123,7 +126,46 @@ def main():
     v = np.asarray(Q.qsann_value(np.zeros(4, np.float32), np.zeros(6, np.float32), 2))
     print("qsann_value(0, 0) =", np.round(v, 4), "(expected [0, 0, 1, 1])")
     ok &= np.allclose(v, [0, 0, 1, 1], atol=1e-5)
+    ok &= check_fastsim(rng)
     print("ALL CIRCUIT CHECKS PASSED" if ok else "CIRCUIT CHECK FAILED")
+
+
+def check_fastsim(rng, rows=16):
+    """Fast PyTorch simulator vs TensorCircuit: outputs, gradients w.r.t. the angles w
+    and w.r.t. the inputs x, on a batch of random rows. Also reports whether each
+    circuit's output depends on its input at all."""
+    import torch
+    from qvb import fastsim as F
+    ok = True
+    for fn, n, d in [(Q.unlu_query_key, 4, 4), (Q.unlu_value, 4, 4), (Q.unlu_ry_query_key, 4, 4),
+                     (Q.unlu_ry_value, 4, 4), (Q.qsann_query_key, 2, 4), (Q.qsann_value, 2, 4),
+                     (Q.qsann_value, 3, 6), (Q.comajoan_layer, 4, 4), (Q.comajoan_layer, 6, 6)]:
+        x = rng.uniform(-np.pi, np.pi, (rows, d)).astype(np.float32)
+        w = rng.uniform(-np.pi, np.pi, Q.N_PARAMS[fn](n)).astype(np.float32)
+        grads = []
+        for sim in ("tc", "fast"):
+            xt = torch.tensor(x, requires_grad=True)
+            wt = torch.tensor(w, requires_grad=True)
+            out = (Q._batched(fn, n)(xt, wt) if sim == "tc" else F.run(fn.__name__, xt, wt, n))
+            out = out.reshape(rows, -1).float()
+            torch.manual_seed(0)
+            (out * torch.randn_like(out)).sum().backward()
+            grads.append((out.detach().numpy(), wt.grad.numpy(), xt.grad.numpy()))
+        (o1, gw1, gx1), (o2, gw2, gx2) = grads
+        e_out, e_gw, e_gx = (np.max(np.abs(a - b)) for a, b in ((o1, o2), (gw1, gw2), (gx1, gx2)))
+        good = max(e_out, e_gw, e_gx) < 1e-4
+        ok &= good
+        spread = np.max(np.ptp(o2, axis=0))
+        print(f"fastsim {fn.__name__:18s} n={n} d={d}: |out| {e_out:.1e}  |dL/dw| {e_gw:.1e}  "
+              f"|dL/dx| {e_gx:.1e}  {'ok' if good else 'MISMATCH'};  output spread over inputs = {spread:.2e}")
+    # the Unlu loader (H then Rx) makes the output independent of the input; Ry does not
+    x = torch.tensor(rng.uniform(-np.pi, np.pi, (64, 4)).astype(np.float32))
+    w = torch.tensor(rng.uniform(-np.pi, np.pi, 13).astype(np.float32))
+    flat = float(F.run("unlu_query_key", x, w, 4).std())
+    live = float(F.run("unlu_ry_query_key", x, w, 4).std())
+    print(f"input dependence: std over 64 inputs  unlu {flat:.1e}   unlu_ry {live:.1e}")
+    ok &= flat < 1e-5 and live > 1e-2
+    return ok
 
 
 if __name__ == "__main__":

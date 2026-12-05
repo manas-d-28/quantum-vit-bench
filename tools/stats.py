@@ -12,6 +12,9 @@ predictions (preds_*.npz) that qvb/train.py saves next to them.
     # paired comparison of two models on the same test examples
     python -m tools.stats results/ --task pair_same --compare unlu gaussian --margin 1.0
 
+    # Sort-of-CLEVR: restrict any of the above to relational (or non-relational) questions
+    python -m tools.stats results/ --task clevr --compare classic uniform --group rel
+
 Confidence intervals use a two-level bootstrap: resample seeds, then resample
 test examples, so both sources of randomness are included. Paired comparisons
 resample the SAME seeds and examples for both models, which cancels the
@@ -29,6 +32,7 @@ import numpy as np
 
 B = 2000
 RNG = np.random.default_rng(12345)
+GROUP = "all"          # Sort-of-CLEVR question subset: all | rel | nonrel (set by --group)
 
 
 def load_rows(folders):
@@ -55,7 +59,10 @@ def correctness(r):
     if not os.path.exists(path):
         return None
     d = np.load(path)
-    return (d["pred"] == d["label"]).astype(np.float32)
+    ok = (d["pred"] == d["label"]).astype(np.float32)
+    if GROUP != "all" and "rel" in d:
+        ok = ok[d["rel"] == (GROUP == "rel")]
+    return ok
 
 
 def key(r):
@@ -80,7 +87,8 @@ def summary(rows):
     print("| task | model | lr | seeds | params | test mean ± std | 95% CI | val mean |")
     print("|---|---|---|---|---|---|---|---|")
     for (task, model, lr), rs in sorted(groups.items()):
-        acc = np.array([float(r["test_acc"]) for r in rs]) * 100
+        col = "test_acc" if GROUP == "all" else f"test_acc_{GROUP}"
+        acc = np.array([float(r.get(col) or "nan") for r in rs]) * 100
         val = np.mean([float(r["best_val"]) for r in rs]) * 100
         mats = [correctness(r) for r in rs]
         if all(m is not None for m in mats) and len({len(m) for m in mats}) == 1:
@@ -158,7 +166,11 @@ def main():
     p.add_argument("--margin", type=float, default=1.0, help="equivalence margin in points")
     p.add_argument("--lr-a", type=float)
     p.add_argument("--lr-b", type=float)
+    p.add_argument("--group", default="all", choices=["all", "rel", "nonrel"],
+                   help="Sort-of-CLEVR: only relational / non-relational test questions")
     a = p.parse_args()
+    global GROUP
+    GROUP = a.group
     rows = load_rows(a.folders)
     if not rows:
         sys.exit("no results found")

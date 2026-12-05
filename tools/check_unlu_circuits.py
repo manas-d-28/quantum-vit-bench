@@ -37,15 +37,13 @@ def load(path, name):
     return mod
 
 
-ours = load(f"{bench}/qvb/quantum.py", "ours")
+ours = load(f"{bench}/qvb/circuits.py", "ours")
 theirs = load(f"{unlu}/QViT/circuits.py", "theirs")
 
 
 def trace_ours(fn, n, n_params):
-    c = Rec(n); orig = fake.Circuit
-    fake.Circuit = lambda n_: c
-    fn([f"x{i}" for i in range(n)], [f"w{i}" for i in range(n_params)], n)
-    fake.Circuit = orig
+    c = Rec(n)
+    fn(c, [f"x{i}" for i in range(n)], [f"w{i}" for i in range(n_params)], n)
     return c.g
 
 

@@ -8,6 +8,10 @@ Block (standard pre-norm transformer):
     x = x + FFN(LayerNorm(x))
 Tokens -> linear embedding + learned positional embedding -> blocks ->
 LayerNorm -> mean over tokens -> linear classifier.
+
+Question-answering tasks (Sort-of-CLEVR, `query_dim` set): the question vector is
+embedded as one extra token placed first, and the answer is read from that token's
+final state instead of the mean (like ViT's class token).
 """
 import torch
 import torch.nn as nn
@@ -30,10 +34,11 @@ class Block(nn.Module):
 
 class TinyViT(nn.Module):
     def __init__(self, n_tokens, token_dim, make_attention, embed_dim=16, n_layers=2,
-                 ff_dim=32, n_classes=10, make_proj=None, make_ffn=None):
+                 ff_dim=32, n_classes=10, make_proj=None, make_ffn=None, query_dim=None):
         super().__init__()
         self.embed = nn.Linear(token_dim, embed_dim)
-        self.pos = nn.Parameter(torch.randn(1, n_tokens, embed_dim) * 0.02)
+        self.qembed = nn.Linear(query_dim, embed_dim) if query_dim else None
+        self.pos = nn.Parameter(torch.randn(1, n_tokens + bool(query_dim), embed_dim) * 0.02)
         self.blocks = nn.ModuleList([
             Block(embed_dim, ff_dim, make_attention(),
                   make_proj() if make_proj else None, make_ffn() if make_ffn else None)
@@ -41,8 +46,12 @@ class TinyViT(nn.Module):
         self.norm = nn.LayerNorm(embed_dim)
         self.head = nn.Linear(embed_dim, n_classes)
 
-    def forward(self, x):
-        x = self.embed(x) + self.pos
+    def forward(self, x, question=None):
+        x = self.embed(x)
+        if self.qembed is not None:
+            x = torch.cat([self.qembed(question).unsqueeze(1), x], dim=1)
+        x = x + self.pos
         for blk in self.blocks:
             x = blk(x)
-        return self.head(self.norm(x).mean(dim=1))
+        x = self.norm(x)
+        return self.head(x[:, 0] if self.qembed is not None else x.mean(dim=1))

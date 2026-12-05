@@ -33,3 +33,21 @@ Neither task meets the rule. `pair_same` is the first setting where attention be
 uniform consistently (all three classic seeds above all three uniform seeds), but the
 gap is +1.2 points, below the 3-point threshold. As written above, the next step is
 the scale-up fallback, under the same rule. Raw: `results/pair_screen/results.csv`.
+
+## Scale-up screen: Sort-of-CLEVR (written down 2026-12-05, before any Sort-of-CLEVR results)
+
+This is the scale-up fallback named above, with a paper-faithful backbone (4 layers,
+embed 16, 4 heads of 4, FFN 16; 17 tokens = 16 image patches + 1 question token)
+and more data: 60,000 training questions (10,000 images × 6), 6,000 validation
+questions, 20,000 test questions (2,000 images × 10, half relational). Generator:
+`qvb/clevr.py`. Batch 64, lr 1e-3, 30 epochs, seeds 0, 1, 2.
+
+**The same rule applies, to accuracy on the relational test questions** (the
+questions that need more than one object, which is what attention is for):
+1. `classic` beats `uniform` by **at least 3 points** on relational questions, AND
+2. **every** `classic` seed beats **every** `uniform` seed on relational questions.
+
+Reported alongside, not used for the decision: overall and non-relational accuracy.
+If it qualifies, every module is run on this task unchanged (lr search, then 5 seeds).
+If it does not, the outcome is recorded here and no further task is tried before
+discussing it.
