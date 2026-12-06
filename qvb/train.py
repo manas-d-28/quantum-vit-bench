@@ -124,7 +124,7 @@ def main():
     d = a.embed // a.heads
     q = QUANTUM.get(a.model)
     if a.model == "hqvit":        # 2 registers of ceil(log2(T*E)) qubits + 1 swap-test ancilla;
-        import math               # per layer: one swap-test circuit (Q,K) and one V circuit
+        #                         per layer: one swap-test circuit (Q,K) and one V circuit
         nq = math.ceil(math.log2(seq_len * a.embed))
         meta = {"qubits_per_circuit": f"{2 * nq + 1}", "circuits_per_image": 2 * a.layers}
     elif a.model == "comajoan":     # per layer and token: Q, K, V, W_O (embed qubits) + FFN (ff qubits)
