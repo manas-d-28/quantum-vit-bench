@@ -140,3 +140,57 @@ Notebooks clone this repo and run a script. Quantum circuits are simulated with 
   pre-registered rule. Both models are near chance on non-relational questions (57.4 / 57.3
   vs a 50.2 baseline), so this backbone does not yet learn the task; see
   `docs/task_selection_rule.md`.
+
+### Phase 7: every model on both tasks (3 seeds, lr 1e-3; finished 2026-12-06)
+
+**Table 1. MNIST 14×14** (7 tokens, 2 layers, 4,000 training images, 60 epochs). Test accuracy, mean ± std over 3 seeds.
+
+| Model | Kind | Params | Test acc (%) | s/epoch |
+|---|---|---|---|---|
+| unlu | quantum (Unlu et al.) | 3,898 | 93.9 ± 0.2 | 15.4* |
+| hqvit | quantum (HQViT) | 3,714 | 93.8 ± 0.7 | 5.5 |
+| uniform | control, no attention | 3,722 | 93.6 ± 0.9 | 0.9 |
+| overlap | mimic of HQViT | 5,130 | 93.5 ± 1.2 | 0.8 |
+| gaussian | mimic of Unlu/QSANN | 3,786 | 93.3 ± 1.2 | 1.5 |
+| overlap_small | mimic of HQViT, size-matched | 3,978 | 93.2 ± 0.6 | 1.0 |
+| qsann | quantum (QSANN) | 3,738 | 92.6 ± 1.0 | 11.9* |
+| classic | dot-product attention | 3,978 | 92.3 ± 0.5 | 1.5 |
+| unlu_ry | quantum (Unlu, Ry loading) | 3,898 | 92.1 ± 0.8 | 8.5 |
+| comajoan | quantum (Comajoan Cara) | 3,242 | 91.5 ± 0.7 | 2.2 |
+
+\*TensorCircuit simulator (older runs); unlu_ry used the fast simulator. Older MNIST runs saved no
+per-example predictions, so no paired tests here. Every model lies within ~2.4 points; uniform ties the best.
+
+**Table 2. Sort-of-CLEVR** (17 tokens, 4 layers, 60,000 training questions, 30 epochs). Mean ± std over 3 seeds;
+95% CI = two-level bootstrap (seeds × questions). Majority-answer baselines: relational 44.3, non-relational 50.2.
+
+| Model | Kind | Params | Qubits/circuit | All (%) | Relational (%) [95% CI] | Non-relational (%) | s/epoch |
+|---|---|---|---|---|---|---|---|
+| classic | dot-product attention | 8,042 | – | 63.2 ± 0.2 | 69.0 ± 0.5 [68.0, 70.0] | 57.4 ± 0.2 | 27 |
+| uniform | control, no attention | 7,530 | – | 63.0 ± 0.3 | 68.7 ± 0.5 [67.8, 69.7] | 57.3 ± 0.1 | 15 |
+| gaussian | mimic of Unlu/QSANN | 7,658 | – | 62.9 ± 0.1 | 68.6 ± 0.3 [67.7, 69.6] | 57.3 ± 0.4 | 29 |
+| unlu_ry | quantum (Unlu, Ry loading) | 7,882 | 4 | 61.4 ± 0.4 | 66.6 ± 0.1 [65.7, 67.4] | 56.2 ± 0.8 | 126 |
+| hqvit | quantum (HQViT) | 7,514 | 19 | 60.3 ± 0.4 | 66.2 ± 0.9 [64.9, 67.4] | 54.5 ± 0.3 | 97 |
+| overlap | mimic of HQViT | 10,346 | – | 60.5 ± 0.5 | 65.8 ± 1.0 [64.5, 67.0] | 55.3 ± 0.4 | 16 |
+| comajoan | quantum (Comajoan Cara) | 6,506 | 16 | 60.0 ± 1.3 | 65.5 ± 2.4 [63.0, 67.6] | 54.5 ± 0.2 | 51 |
+| qsann | quantum (QSANN) | 7,562 | 2 | 61.0 ± 0.9 | 64.6 ± 2.3 [62.6, 66.9] | 57.5 ± 2.1 | 119 |
+| overlap_small | mimic of HQViT, size-matched | 8,042 | – | 57.8 ± 4.1 | 50.6 ± 14.0 [42.0, 66.4] | 65.0 ± 6.1 | 18 |
+| unlu | quantum (Unlu et al.) | 7,882 | 4 | 46.1 ± 0.1 | 42.3 ± 0.0 [41.3, 43.2] | 49.9 ± 0.1 | 206 |
+
+Paired comparisons on the same test questions (relational; difference, 95% CI):
+- Quantum vs its mimic: unlu − gaussian −26.3 [−27.5, −25.1]; unlu_ry − gaussian −2.0 [−2.7, −1.3];
+  qsann − gaussian −4.0 [−6.0, −1.4]; hqvit − overlap +0.5 [−0.2, +1.1] (tie).
+- Versus uniform (no attention): classic +0.3 [−0.3, +0.9]; gaussian −0.1 [−0.7, +0.4]; unlu_ry −2.2 [−3.0, −1.4];
+  hqvit −2.5 [−3.5, −1.6]; comajoan −3.2 [−5.5, −1.1]; qsann −4.2 [−6.1, −1.5]; unlu −26.5 [−27.8, −25.2].
+- Raw data: `results/clevr_screen/`, `results/clevr_all/`, `results/mnist_extra/`; per-question predictions in the
+  Kaggle notebook outputs; statistics in the Kaggle notebook "qvit-clevr-stats".
+
+Reading:
+- No quantum model beats its classical mimic or the no-attention control on either task.
+- On Sort-of-CLEVR every quantum model is significantly *below* uniform (by 2–4 points; Unlu by 26).
+- Unlu collapses to chance (non-relational 49.9 vs 50.2 baseline) because its circuits ignore their input:
+  the answer is read from the question token, and attention that carries no token information cannot pass the
+  image to it. On MNIST this was hidden by mean pooling.
+- overlap_small was unstable (2 of 3 seeds fell to the relational baseline).
+- Caveats: one learning rate for all models; most models' best epoch was 24–30, so all (classical included) may
+  still improve; noiseless simulation; 3 seeds.
