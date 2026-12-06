@@ -44,13 +44,17 @@ def load_rows(folders):
                 if r.get("quick", "False") == "True":
                     continue
                 r["_dir"] = base
+                r["_model"] = r["model"]
+                if r.get("opt", "adam") not in ("", "adam"):    # another training recipe = its own entry
+                    r["model"] = f"{r['model']}@{r['opt']}"
                 rows.append(r)
     return rows
 
 
 def tag(r):
-    return (f"{r['model']}_{r.get('task', 'digits')}_{r.get('dataset', 'mnist')}{r.get('img', 14)}_"
-            f"{r.get('patch', '2x14')}_lr{float(r.get('lr', 1e-3)):g}_s{r['seed']}")
+    extra = f"_{r['opt']}" if r.get("opt", "adam") not in ("", "adam") else ""
+    return (f"{r.get('_model', r['model'])}_{r.get('task', 'digits')}_{r.get('dataset', 'mnist')}{r.get('img', 14)}_"
+            f"{r.get('patch', '2x14')}_lr{float(r.get('lr', 1e-3)):g}_s{r['seed']}{extra}")
 
 
 def correctness(r):

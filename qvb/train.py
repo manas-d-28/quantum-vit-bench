@@ -6,6 +6,7 @@
 """
 import argparse
 import copy
+import math
 import csv
 import json
 import os
@@ -47,6 +48,12 @@ def main():
     p.add_argument("--layers", type=int, default=2)
     p.add_argument("--ff", type=int, default=32)
     p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--opt", default="adam", choices=["adam", "comajoan"],
+                   help="adam: Adam at a constant lr (the shared recipe). comajoan: the training recipe "
+                        "of Comajoan Cara et al. (their training.py): AdamW (weight decay 1e-4, optax "
+                        "default), gradient clipping at global norm 1, linear warmup from 0 to --lr, then "
+                        "cosine decay to 0. Their 5,000 warmup / 50,000 decay steps are scaled to this "
+                        "run: warmup = 10%% of all steps, decay ends at the last step.")
     p.add_argument("--device", default="cpu")
     p.add_argument("--out", default="results")
     p.add_argument("--task", default="digits", choices=["digits", "pair_same", "pair_larger", "clevr"],
@@ -102,7 +109,16 @@ def main():
     model = TinyViT(n_tokens, token_dim, embed_dim=a.embed, n_layers=a.layers, ff_dim=a.ff,
                     n_classes=n_classes, query_dim=query_dim, **parts).to(a.device)
     n_params = sum(p.numel() for p in model.parameters())
-    opt = torch.optim.Adam(model.parameters(), lr=a.lr)
+    sched, clip = None, None
+    if a.opt == "comajoan":
+        opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
+        total = a.epochs * len(tr)
+        warm = max(1, total // 10)
+        sched = torch.optim.lr_scheduler.LambdaLR(
+            opt, lambda s: s / warm if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, total - warm))))
+        clip = 1.0
+    else:
+        opt = torch.optim.Adam(model.parameters(), lr=a.lr)
     loss_fn = nn.CrossEntropyLoss()
 
     d = a.embed // a.heads
@@ -126,7 +142,11 @@ def main():
             loss = loss_fn(model(*[t.to(a.device) for t in xs]), y.to(a.device))
             opt.zero_grad()
             loss.backward()
+            if clip:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
             opt.step()
+            if sched:
+                sched.step()
         val = evaluate(model, va, a.device)
         curve.append(round(val, 4))
         if val > best_val:
@@ -138,7 +158,9 @@ def main():
     model.load_state_dict(best_state)
     test_pred, test_y = predict(model, te, a.device)
     tag = f"{a.model}_{a.task}_{a.dataset}{a.img}_{a.patch}_lr{a.lr:g}_s{a.seed}"
-    row = {"model": a.model, "seed": a.seed, "task": a.task, "lr": a.lr, "dataset": a.dataset, "img": a.img, "patch": a.patch,
+    if a.opt != "adam":
+        tag += f"_{a.opt}"
+    row = {"model": a.model, "seed": a.seed, "task": a.task, "lr": a.lr, "opt": a.opt, "dataset": a.dataset, "img": a.img, "patch": a.patch,
            "tokens": seq_len, "epochs": a.epochs, "batch": a.batch, "params": n_params,
            "embed": a.embed, "heads": a.heads, "layers": a.layers, "ff": a.ff, "sim": a.sim, **meta,
            "best_val": round(best_val, 4), "best_epoch": best_epoch,
