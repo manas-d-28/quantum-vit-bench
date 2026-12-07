@@ -12,3 +12,7 @@ results/*
 !results/control/
 !results/control_harder/
 !results/pair_screen/
+!results/lr_clevr/
+!results/lr_mnist/
+!results/s3_clevr/
+!results/s3_mnist/
