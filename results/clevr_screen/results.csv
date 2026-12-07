@@ -1,0 +1,7 @@
+model,seed,task,lr,dataset,img,patch,tokens,epochs,batch,params,embed,heads,layers,ff,sim,qubits_per_circuit,circuits_per_image,best_val,best_epoch,test_acc,sec_per_epoch,wall_min,quick,test_acc_rel,test_acc_nonrel
+classic,0,clevr,0.001,clevr,32,8x8,17,30,64,8042,16,4,4,16,torch,0,0,0.6395,21,0.6328,27.3,13.6,False,0.6935,0.5721
+classic,1,clevr,0.001,clevr,32,8x8,17,30,64,8042,16,4,4,16,torch,0,0,0.6503,28,0.6345,26.2,13.1,False,0.6931,0.576
+classic,2,clevr,0.001,clevr,32,8x8,17,30,64,8042,16,4,4,16,torch,0,0,0.6447,29,0.6296,26.8,13.4,False,0.6847,0.5745
+uniform,0,clevr,0.001,clevr,32,8x8,17,30,64,7530,16,4,4,16,torch,0,0,0.6425,27,0.6291,14.6,7.3,False,0.6858,0.5723
+uniform,1,clevr,0.001,clevr,32,8x8,17,30,64,7530,16,4,4,16,torch,0,0,0.6383,29,0.6335,14.7,7.4,False,0.6934,0.5737
+uniform,2,clevr,0.001,clevr,32,8x8,17,30,64,7530,16,4,4,16,torch,0,0,0.6387,28,0.628,14.8,7.4,False,0.6832,0.5727

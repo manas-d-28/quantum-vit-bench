@@ -16,3 +16,6 @@ results/*
 !results/lr_mnist/
 !results/s3_clevr/
 !results/s3_mnist/
+!results/clevr_screen/
+!results/clevr_all/
+!results/mnist_extra/

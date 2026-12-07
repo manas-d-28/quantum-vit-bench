@@ -1,0 +1,7 @@
+model,seed,task,lr,dataset,img,patch,tokens,epochs,batch,params,embed,heads,layers,ff,sim,qubits_per_circuit,circuits_per_image,best_val,best_epoch,test_acc,sec_per_epoch,wall_min,quick
+unlu_ry,0,digits,0.001,mnist,14,2x14,7,60,32,3898,16,4,2,32,torch,4,168,0.944,54,0.924,8.5,8.5,False
+unlu_ry,1,digits,0.001,mnist,14,2x14,7,60,32,3898,16,4,2,32,torch,4,168,0.951,26,0.912,8.5,8.5,False
+unlu_ry,2,digits,0.001,mnist,14,2x14,7,60,32,3898,16,4,2,32,torch,4,168,0.943,53,0.927,8.6,8.6,False
+overlap_small,0,digits,0.001,mnist,14,2x14,7,60,32,3978,16,4,2,32,torch,0,0,0.964,34,0.935,1.0,1.0,False
+overlap_small,1,digits,0.001,mnist,14,2x14,7,60,32,3978,16,4,2,32,torch,0,0,0.948,41,0.925,1.0,1.0,False
+overlap_small,2,digits,0.001,mnist,14,2x14,7,60,32,3978,16,4,2,32,torch,0,0,0.959,47,0.937,1.0,1.0,False
