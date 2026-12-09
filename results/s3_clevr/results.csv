@@ -1,0 +1,9 @@
+model,seed,task,lr,opt,dataset,img,patch,tokens,epochs,batch,params,embed,heads,layers,ff,sim,qubits_per_circuit,circuits_per_image,best_val,best_epoch,test_acc,sec_per_epoch,wall_min,quick,test_acc_rel,test_acc_nonrel
+unlu_ry,1,clevr,0.003,adam,clevr,32,8x8,17,30,64,7882,16,4,4,16,torch,4,816,0.6207,29,0.6054,202.8,101.4,False,0.6531,0.5577
+unlu_ry,2,clevr,0.003,adam,clevr,32,8x8,17,30,64,7882,16,4,4,16,torch,4,816,0.6237,24,0.6124,185.4,92.7,False,0.667,0.5578
+qsann,1,clevr,0.003,adam,clevr,32,8x8,17,30,64,7562,16,4,4,16,torch,2,816,0.6163,28,0.6092,136.3,68.2,False,0.6454,0.573
+qsann,2,clevr,0.003,adam,clevr,32,8x8,17,30,64,7562,16,4,4,16,torch,2,816,0.6342,25,0.6262,132,66,False,0.676,0.5764
+comajoan,1,clevr,0.003,adam,clevr,32,8x8,17,30,64,6506,16,4,4,16,torch,16/16,340,0.5803,27,0.5706,51.9,26,False,0.5831,0.5581
+comajoan,2,clevr,0.003,adam,clevr,32,8x8,17,30,64,6506,16,4,4,16,torch,16/16,340,0.6043,27,0.5891,52.7,26.4,False,0.6325,0.5457
+overlap,1,clevr,0.003,adam,clevr,32,8x8,17,30,64,10346,16,4,4,16,torch,0,0,0.614,29,0.6007,14.6,7.3,False,0.6558,0.5456
+overlap,2,clevr,0.003,adam,clevr,32,8x8,17,30,64,10346,16,4,4,16,torch,0,0,0.6202,29,0.6084,15.3,7.7,False,0.6715,0.5454
