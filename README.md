@@ -194,3 +194,72 @@ Reading:
 - overlap_small was unstable (2 of 3 seeds fell to the relational baseline).
 - Caveats: one learning rate for all models; most models' best epoch was 24–30, so all (classical included) may
   still improve; noiseless simulation; 3 seeds.
+
+### Phase 8: fair learning rates (finished 2026-12-10) — final tables
+
+Protocol: paper settings for the four quantum models whose papers give them (Unlu/unlu_ry Adam 0.005, QSANN Adam 0.008,
+Comajoan Cara's AdamW + warm-up/cosine recipe); a learning-rate search (0.0003 / 0.001 / 0.003 / 0.01, edge winners one
+step further) for every model, chosen on seed-0 **validation** accuracy; then seeds 1 and 2 at the chosen rate.
+"tuned" = searched rate, "paper" = paper setting. Full tables: `results/final_mnist_table.csv`, `results/final_clevr_table.csv`.
+
+**Table 1 (final). MNIST 14×14**, mean ± std over 3 seeds.
+
+| Model | Row | LR | Params | Test acc (%) |
+|---|---|---|---|---|
+| overlap | tuned | 0.003 | 5,130 | 94.9 ± 0.1 |
+| uniform | tuned | 0.01 | 3,722 | 94.6 ± 0.5 |
+| unlu | paper | 0.005 | 3,898 | 94.6 ± 0.6 |
+| gaussian | tuned | 0.01 | 3,786 | 94.3 ± 0.4 |
+| unlu_ry | tuned = paper | 0.005 | 3,898 | 94.3 ± 0.5 |
+| qsann | tuned = paper | 0.008 | 3,738 | 94.3 ± 0.5 |
+| hqvit | tuned | 0.003 | 3,714 | 94.1 ± 0.4 |
+| unlu | tuned | 0.001 | 3,898 | 93.9 ± 0.2 |
+| classic | tuned | 0.01 | 3,978 | 93.7 ± 0.2 |
+| overlap_small | tuned | 0.001 | 3,978 | 93.2 ± 0.6 |
+| comajoan | tuned | 0.01 | 3,242 | 91.6 ± 1.4 |
+| comajoan | paper | 0.001 + recipe | 3,242 | 90.3 ± 1.7 |
+
+**Table 2 (final). Sort-of-CLEVR**, mean ± std over 3 seeds (baselines: relational 44.3, non-relational 50.2).
+
+| Model | Row | LR | Params | All (%) | Relational (%) | Non-relational (%) |
+|---|---|---|---|---|---|---|
+| classic | tuned | 0.001 | 8,042 | 63.2 ± 0.2 | 69.0 ± 0.5 | 57.4 ± 0.2 |
+| uniform | tuned | 0.001 | 7,530 | 63.0 ± 0.3 | 68.7 ± 0.5 | 57.3 ± 0.1 |
+| gaussian | tuned | 0.001 | 7,658 | 62.9 ± 0.1 | 68.6 ± 0.3 | 57.3 ± 0.4 |
+| qsann | tuned | 0.003 | 7,562 | 61.7 ± 0.9 | 66.1 ± 1.5 | 57.4 ± 0.3 |
+| unlu_ry | tuned | 0.003 | 7,882 | 61.1 ± 0.5 | 66.2 ± 0.8 | 55.9 ± 0.3 |
+| unlu_ry | paper | 0.005 | 7,882 | 60.9 ± 0.6 | 66.4 ± 0.7 | 55.5 ± 0.6 |
+| overlap | tuned | 0.003 | 10,346 | 60.7 ± 0.5 | 66.8 ± 1.1 | 54.6 ± 0.1 |
+| hqvit | tuned | 0.001 | 7,514 | 60.3 ± 0.4 | 66.2 ± 0.9 | 54.5 ± 0.3 |
+| comajoan | tuned | 0.003 | 6,506 | 58.3 ± 1.1 | 61.7 ± 3.0 | 55.0 ± 0.7 |
+| overlap_small | tuned | 0.001 | 8,042 | 57.8 ± 4.1 | 50.6 ± 14.0 | 65.0 ± 6.1 |
+| comajoan | paper | 0.001 + recipe | 6,506 | 56.5 ± 5.5 | 56.8 ± 13.0 | 56.1 ± 2.1 |
+| qsann | paper | 0.008 | 7,562 | 53.4 ± 4.9 | 50.8 ± 11.2 | 56.0 ± 2.4 |
+| unlu | tuned (= paper) | 0.005 | 7,882 | 46.1 ± 0.0 | 42.2 ± 0.0 | 49.9 ± 0.0 |
+
+Paired comparisons at the tuned rates (same test questions; difference in points, 95% two-level bootstrap CI;
+full list in `results/final_stats_clevr.txt`, run in Kaggle notebook "qvit-final-stats"):
+
+| Comparison | Relational | All questions |
+|---|---|---|
+| unlu_ry − gaussian (mimic) | −2.4 [−3.5, −1.3] | −1.9 [−2.5, −1.3] |
+| qsann − gaussian (mimic) | −2.5 [−4.2, −0.8] | −1.2 [−2.1, −0.3] |
+| unlu − gaussian (mimic) | −26.4 [−27.5, −25.1] | −16.9 [−17.7, −15.9] |
+| hqvit − overlap (mimic) | −0.6 [−2.4, +1.2] (tie) | −0.4 [−1.2, +0.7] (tie) |
+| unlu_ry − uniform | −2.5 [−3.8, −1.3] | −1.9 [−2.8, −1.1] |
+| qsann − uniform | −2.6 [−4.6, −0.8] | −1.3 [−2.4, −0.1] |
+| hqvit − uniform | −2.5 [−3.5, −1.6] | −2.7 [−3.3, −2.1] |
+| comajoan − uniform | −7.0 [−10.7, −4.6] | −4.7 [−6.2, −3.4] |
+| unlu − uniform | −26.5 [−27.8, −25.2] | −16.9 [−17.9, −16.0] |
+| classic − uniform | +0.3 [−0.3, +0.9] (tie) | +0.2 [−0.2, +0.7] (tie) |
+| gaussian − uniform | −0.1 [−0.7, +0.4] (tie) | −0.1 [−0.6, +0.4] (tie) |
+| overlap − uniform | −2.0 [−3.5, −0.7] | −2.3 [−3.3, −1.4] |
+
+Reading:
+- Tuning the learning rate did not change the conclusion. No quantum model beats its classical mimic or the
+  no-attention control on either task. On Sort-of-CLEVR every quantum model is significantly below uniform.
+- On MNIST all models lie within ~1 point (except Comajoan Cara, ~3 below); MNIST does not separate the models.
+- The paper settings were never better than the searched rates by more than noise, and for QSANN (0.008) and
+  Comajoan Cara (recipe) they were unstable on Sort-of-CLEVR (one seed fell to the baseline).
+- Caveats: the rate is picked from one seed's validation accuracy, which is noisy (Comajoan's tuned 61.7 relational
+  is below its 0.001 value of 65.5 from Phase 7); noiseless simulation; 3 seeds; small models.
